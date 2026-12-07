@@ -405,8 +405,13 @@ async function connectSerial() {
   setConn("wait", "正在连接…");
   try {
     await port.open({ baudRate: 115200 });
-    // Keep the board running: on ESP32 boards DTR/RTS drive reset and boot mode.
-    await port.setSignals({ dataTerminalReady: false, requestToSend: false }).catch(() => {});
+    // On ESP32 boards DTR/RTS drive reset (EN) and boot mode (IO0) through two transistors;
+    // the chip is held in reset while RTS is on and DTR is off. Chrome turns both on when it
+    // opens the port, which already restarts the board once (measured: opening with RTS on
+    // resets it, with both off it does not). Turning RTS off first at least avoids a second
+    // reset on the way down.
+    await port.setSignals({ requestToSend: false }).catch(() => {});
+    await port.setSignals({ dataTerminalReady: false }).catch(() => {});
   } catch (e) {
     setConn("err", "连接失败");
     say("connMsg", "串口打不开：" + e.message + "。如果别的程序（串口监视器等）正在用它，请先关掉。", "err");
@@ -467,6 +472,13 @@ async function handshake(label) {
   setConn("ok", label);
   $("fwPill").hidden = false; $("fwPill").textContent = "固件 " + hello.fw;
   say("connMsg", "");
+  if (hello.uptime_s != null) {
+    const why = { poweron: "通电或复位（打开串口也会触发）", external: "复位键或串口复位线", software: "软件重启", panic: "程序崩溃", watchdog: "看门狗（程序卡住）",
+      brownout: "供电电压不足", usb: "USB 复位", deepsleep: "睡眠唤醒" }[hello.reset] || hello.reset;
+    const up = hello.uptime_s < 120 ? hello.uptime_s + " 秒" : hello.uptime_s < 7200 ? Math.round(hello.uptime_s / 60) + " 分钟" : Math.round(hello.uptime_s / 3600) + " 小时";
+    const fresh = hello.uptime_s < 15;   // probably restarted by opening the port
+    say("connMsg", `板子已运行 ${up}，上次重启原因：${why}${fresh ? "（刚刚重启过，蓝牙会断开几秒再自动连回）" : ""}`, fresh || ["panic", "watchdog", "brownout"].includes(hello.reset) ? "warn" : "");
+  }
   setEnabled(true);
   await reload();
   const poll = () => { if (!waiter) cmd("status", ["status"]).then((r) => showStatus(r.data), () => {}); };
