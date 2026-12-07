@@ -16,6 +16,7 @@ const MSG = {
   "speed out of range": "速度需要在 25%–400% 之间",
   "bad os": "系统类型不对",
   "bad pos": "设备 B 的位置不对",
+  "bad hotkey": "快捷键不对",
   "bad value": "参数值不对",
   "out of range": "数值超出范围",
   "too many screens": "屏幕太多（最多 3 块）",
@@ -82,6 +83,7 @@ const sideName = ([sx, sy]) => (sx > 0 ? "右" : sx < 0 ? "左" : sy < 0 ? "上"
 
 // ---------- rendering ----------
 function renderAll() {
+  renderHotkey();
   renderGrid();
   renderEditor();
   renderDirty();
@@ -208,6 +210,32 @@ function renderEditorSvg() {
     svg.appendChild(svgEl("circle", { cx: status.x, cy: status.y, r: 9 * u, fill: "var(--cursor)", stroke: "#fff", "stroke-width": 3 * u, "pointer-events": "none" }));
   }
 }
+
+// ---------- hotkey ----------
+let recording = false;
+function renderHotkey() {
+  const b = $("hkBox");
+  b.classList.toggle("rec", recording);
+  b.textContent = recording ? "请按下组合键…（Esc 取消）" : M.hotkeyName(cfg.hotkey);
+  const [mods, key] = cfg.hotkey;
+  $("hkHint").textContent = !recording && key && !mods ? "提示：这个快捷键没有 Ctrl / Alt / Win 等修饰键，平时打字时按到它也会切换。" : "";
+  $("hkHint").className = "hint" + ($("hkHint").textContent ? " dirty" : "");
+}
+$("hkBox").onclick = () => { recording = !recording; renderHotkey(); };
+$("hkBox").onblur = () => { if (recording) { recording = false; renderHotkey(); } };
+document.addEventListener("keydown", (e) => {
+  if (!recording) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.code === "Escape" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) { recording = false; renderHotkey(); return; }
+  const hk = M.hotkeyFromEvent(e);
+  if (!hk) return;                 // only modifiers so far: wait for the main key
+  cfg.hotkey = hk;
+  recording = false;
+  renderAll();
+}, true);
+$("hkOff").onclick = () => { recording = false; cfg.hotkey = [0, 0]; renderAll(); };
+$("hkDefault").onclick = () => { recording = false; cfg.hotkey = M.defaults().hotkey; renderAll(); };
 
 // ---------- dragging screens ----------
 function toDevice(e) {
@@ -385,15 +413,20 @@ async function connectSerial() {
     return;
   }
   const writer = port.writable.getWriter();
-  const reader = port.readable.pipeThrough(new TextDecoderStream()).getReader();
+  const decoder = new TextDecoderStream();
+  // port.close() fails while port.readable is still locked by the pipe, so keep the pipe's
+  // promise and wait for it to finish before closing.
+  const piped = port.readable.pipeTo(decoder.writable).catch(() => {});
+  const reader = decoder.readable.getReader();
   let closed = false;
   dev = {
     write: (l) => writer.write(enc.encode(l + "\n")),
     async close() {
       if (closed) return; closed = true;
       try { await reader.cancel(); } catch {}
-      try { writer.releaseLock(); } catch {}
-      try { await port.close(); } catch {}
+      await piped;
+      try { await writer.close(); } catch { try { writer.releaseLock(); } catch {} }
+      try { await port.close(); } catch (e) { log("关闭串口失败: " + e.message); }
     },
   };
   (async () => {
@@ -491,7 +524,7 @@ function startDemo() {
   let bc = M.defaults();
   let sim = new M.Sim(bc);
   let t = 0;
-  const toJson = (c) => JSON.stringify({ pos: c.pos, dev: c.dev.map((d) => ({ os: d.os, speed: d.speed, screens: d.screens.map((s) => [s.x, s.y, s.w, s.h]) })) });
+  const toJson = (c) => JSON.stringify({ pos: c.pos, hotkey: c.hotkey, dev: c.dev.map((d) => ({ os: d.os, speed: d.speed, screens: d.screens.map((s) => [s.x, s.y, s.w, s.h]) })) });
   const reply = (s) => setTimeout(() => onLine(s), 20);
   const useCfg = (c) => {
     bc = c;
@@ -518,6 +551,7 @@ function startDemo() {
         for (const kv of rest) {
           const [k, v] = kv.split("=");
           if (k === "pos") next.pos = v.split(",").map(Number);
+          else if (k === "hotkey") next.hotkey = v.split(",").map(Number);
           else {
             const d = next.dev["ab".indexOf(k[0])], f = k.slice(2);
             if (f === "os") d.os = v;

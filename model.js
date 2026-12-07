@@ -4,6 +4,7 @@
 // cfg = { pos: [x, y],                       B's cell relative to A, -1..1, not both 0
 //         dev: [ { os: "win"|"mac", speed: 25..400, screens: [{x, y, w, h}, ...] }, ... ] }
 // screens[0] is the primary screen at (0,0); 1..3 screens per device.
+// hotkey: [mods, key]  mods bit 0 Ctrl, 1 Shift, 2 Alt/Option, 3 Win/Cmd; key = HID usage, 0 = off
 (function (root) {
   "use strict";
   const MAX_SCREENS = 3;
@@ -16,6 +17,7 @@
         { os: "win", speed: 100, screens: [{ x: 0, y: 0, w: 2560, h: 1440 }, { x: -1920, y: 0, w: 1920, h: 1080 }] },
         { os: "mac", speed: 100, screens: [{ x: 0, y: 0, w: 1470, h: 956 }] },
       ],
+      hotkey: [5, 44],   // Ctrl + Alt + Space
     };
   }
   const clone = (c) => JSON.parse(JSON.stringify(c));
@@ -62,6 +64,8 @@
   function validate(cfg) {
     const [px, py] = cfg.pos;
     if (![px, py].every((v) => v >= -1 && v <= 1) || (!px && !py)) return { dev: null, msg: "bad pos" };
+    const [hm, hk] = cfg.hotkey;
+    if (!(hm >= 0 && hm <= 15) || !(hk === 0 || (hk >= 4 && hk <= 221))) return { dev: null, msg: "bad hotkey" };
     for (let i = 0; i < 2; i++) {
       const msg = validateDevice(cfg.dev[i]);
       if (msg) return { dev: i, msg };
@@ -74,6 +78,7 @@
     return {
       pos: [j.pos[0], j.pos[1]],
       dev: j.dev.map((d) => ({ os: d.os, speed: d.speed, screens: d.screens.map(([x, y, w, h]) => ({ x, y, w, h })) })),
+      hotkey: j.hotkey ? [j.hotkey[0], j.hotkey[1]] : [0, 0],
     };
   }
   function toSetArgs(cfg) {
@@ -83,9 +88,46 @@
       parts.push(`${k}.os=${d.os}`, `${k}.speed=${d.speed}`,
         `${k}.scr=` + d.screens.map((s) => `${s.x},${s.y},${s.w},${s.h}`).join(";"));
     });
+    parts.push(`hotkey=${cfg.hotkey[0]},${cfg.hotkey[1]}`);
     return parts.join(" ");
   }
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+  // ---- hotkey: browser KeyboardEvent.code -> HID usage ----
+  const HID = {};
+  for (let i = 0; i < 26; i++) HID["Key" + String.fromCharCode(65 + i)] = 4 + i;
+  for (let i = 1; i <= 9; i++) HID["Digit" + i] = 29 + i;
+  HID.Digit0 = 39;
+  Object.assign(HID, {
+    Enter: 40, Escape: 41, Backspace: 42, Tab: 43, Space: 44, Minus: 45, Equal: 46, BracketLeft: 47, BracketRight: 48,
+    Backslash: 49, Semicolon: 51, Quote: 52, Backquote: 53, Comma: 54, Period: 55, Slash: 56, CapsLock: 57,
+    PrintScreen: 70, ScrollLock: 71, Pause: 72, Insert: 73, Home: 74, PageUp: 75, Delete: 76, End: 77, PageDown: 78,
+    ArrowRight: 79, ArrowLeft: 80, ArrowDown: 81, ArrowUp: 82, NumLock: 83, NumpadDivide: 84, NumpadMultiply: 85,
+    NumpadSubtract: 86, NumpadAdd: 87, NumpadEnter: 88, Numpad0: 98, NumpadDecimal: 99, IntlBackslash: 100, ContextMenu: 101,
+  });
+  for (let i = 1; i <= 9; i++) HID["Numpad" + i] = 88 + i;
+  for (let i = 1; i <= 12; i++) HID["F" + i] = 57 + i;
+  for (let i = 13; i <= 24; i++) HID["F" + i] = 91 + i;
+  const HID_NAME = {};
+  for (const [code, u] of Object.entries(HID)) {
+    HID_NAME[u] = code.replace(/^Key/, "").replace(/^Digit/, "").replace(/^Numpad/, "小键盘 ")
+      .replace(/^Arrow(\w+)/, (_, d) => ({ Up: "↑", Down: "↓", Left: "←", Right: "→" })[d]);
+  }
+  Object.assign(HID_NAME, { 44: "空格", 40: "Enter", 41: "Esc", 43: "Tab", 42: "Backspace", 76: "Delete" });
+  const MOD_NAMES = ["Ctrl", "Shift", "Alt(Option)", "Win(Cmd)"];
+  // Returns [mods, key] for a keydown event, or null if only modifiers are down or the key is unknown.
+  function hotkeyFromEvent(e) {
+    const key = HID[e.code];
+    if (!key) return null;
+    const mods = (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+    return [mods, key];
+  }
+  function hotkeyName([mods, key]) {
+    if (!key) return "关闭";
+    const parts = MOD_NAMES.filter((_, i) => mods & (1 << i));
+    parts.push(HID_NAME[key] || "键 " + key);
+    return parts.join(" + ");
+  }
 
   // ---- editing helpers ----
   // Shift all screens so the primary (screens[0]) is at 0,0.
@@ -210,7 +252,7 @@
   }
 
   const api = { MAX_SCREENS, LIMITS, defaults, clone, bounds, validate, validateDevice, fromBoard, toSetArgs, same,
-    normalize, makePrimary, snap, addScreen, intersects, touching, Sim };
+    normalize, makePrimary, snap, addScreen, intersects, touching, Sim, hotkeyFromEvent, hotkeyName };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.Model = api;
 })(typeof window !== "undefined" ? window : globalThis);

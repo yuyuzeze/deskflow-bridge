@@ -106,6 +106,8 @@ pre.log {
   font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all;
 }
 .unsupported { border-color: var(--err); }
+button.hotkey { min-width: 240px; font-weight: 600; padding: 9px 16px; }
+button.hotkey.rec { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 </style>
 </head>
 <body>
@@ -133,6 +135,17 @@ pre.log {
     <div class="grid9" id="grid9"></div>
     <p class="hint" id="crossText"></p>
     <div class="stats" id="stats"></div>
+  </section>
+
+  <section class="card">
+    <div class="head"><h2>切换快捷键</h2></div>
+    <div class="row">
+      <button class="hotkey" id="hkBox"></button>
+      <button class="small" id="hkOff">关闭快捷键</button>
+      <button class="small" id="hkDefault">用默认（Ctrl + Alt + 空格）</button>
+    </div>
+    <p class="hint" id="hkHint"></p>
+    <p class="hint">点上面的按钮，再按下想用的组合键。按快捷键时，光标直接跳到另一台设备主屏的正中间，再按一次跳回来；这组按键不会传给电脑。Mac 上 Alt 就是 Option 键。</p>
   </section>
 
   <section class="card">
